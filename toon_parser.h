@@ -18,8 +18,11 @@
  */
 
 #include <charconv>
+#include <clocale>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <locale>
 #include <memory>
@@ -39,7 +42,7 @@
 #define TOONPLUSPLUS_VERSION_PATCH 0
 
 // Floating-point <charconv> is used when the standard library has it;
-// otherwise a classic-locale stream fallback is used.
+// otherwise strtod/snprintf are used, independent of the C locale's decimal point.
 #if !defined(TOON_NO_FP_CHARCONV) && defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
 #define TOON_HAS_FP_CHARCONV 1
 #else
@@ -427,18 +430,28 @@ inline bool is_numeric_like(std::string_view s) {
     return i == s.size();
 }
 
+#if !TOON_HAS_FP_CHARCONV
+// strtod on a token of the number grammar, whatever the C locale's decimal point is.
+inline double strtod_c(std::string_view s) {
+    std::string text(s);
+    const char* point = std::localeconv()->decimal_point;
+    if (point && point[0] != '.' && point[0] != '\0') {
+        size_t dot = text.find('.');
+        if (dot != std::string::npos) text.replace(dot, 1, point);
+    }
+    return std::strtod(text.c_str(), nullptr);
+}
+#endif
+
 // Converts a token matching the number grammar. Returns false when the
-// magnitude is too large for a double.
+// magnitude is too large for a double. Underflow reads as 0 or a subnormal.
 inline bool parse_double(std::string_view s, double& out) {
-#if TOON_HAS_FP_CHARCONV
+#if !TOON_HAS_FP_CHARCONV
+    out = strtod_c(s);
+    return out - out == 0;   // false for an overflow to infinity
+#else
     auto r = std::from_chars(s.data(), s.data() + s.size(), out);
     if (r.ec == std::errc()) return true;
-#else
-    std::istringstream in{std::string(s)};
-    in.imbue(std::locale::classic());
-    in >> out;
-    if (!in.fail() && out - out == 0) return true;
-#endif
     // Out of range: decide between underflow (reads as 0) and overflow from
     // the decimal exponent of the first significant digit.
     size_t i = s[0] == '-' ? 1 : 0;
@@ -470,6 +483,7 @@ inline bool parse_double(std::string_view s, double& out) {
     long long magnitude = int_digits - 1 - first + exponent;
     if (magnitude < 0) { out = 0; return true; }
     return false;
+#endif
 }
 
 // Shortest decimal digits that read back as exactly d (d finite, nonzero,
@@ -481,19 +495,13 @@ inline void shortest_digits(double d, std::string& digits, int& exp10) {
     auto r = std::to_chars(buf, buf + sizeof(buf), d, std::chars_format::scientific);
     text.assign(buf, r.ptr);
 #else
+    // snprintf and strtod share the C locale, so the text reads back as written.
+    char buf[64];
     for (int precision = 0; precision <= 17; precision++) {
-        std::ostringstream os;
-        os.imbue(std::locale::classic());
-        os.setf(std::ios::scientific, std::ios::floatfield);
-        os.precision(precision);
-        os << d;
-        text = os.str();
-        std::istringstream in(text);
-        in.imbue(std::locale::classic());
-        double back = 0;
-        in >> back;
-        if (!in.fail() && back == d) break;
+        std::snprintf(buf, sizeof(buf), "%.*e", precision, d);
+        if (std::strtod(buf, nullptr) == d) break;
     }
+    text = buf;
 #endif
     size_t e = text.find('e');
     digits.clear();
