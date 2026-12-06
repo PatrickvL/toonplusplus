@@ -1,296 +1,155 @@
-# TOON Parser - Header-Only Standalone Library
+# toonplusplus
 
-**TOON (Token-Oriented Object Notation)** is a lightweight, human-readable data serialization format designed as an alternative to TOML, YAML, and JSON.
+A header-only C++17 decoder and encoder for **TOON** (Token-Oriented Object Notation), targeting **TOON specification 4.4**.
 
-## Features
+TOON is a compact, line-oriented text encoding of the JSON data model, designed for LLM prompts. The format is defined by the [TOON specification](https://github.com/toon-format/spec); this repository is an independent implementation of it and is not affiliated with the specification's authors.
 
-- **Header-only**: Just include `toon_parser.h` - no compilation needed
-- **Zero dependencies**: Only uses C++ standard library
-- **Fully compliant**: Implements TOON v3.0 specification
-- **Type-safe**: Strong typing with `std::variant` backend
-- **Easy to use**: Intuitive API with safe value access
+```
+users[2]{id,name,role}:
+  1,Ada,admin
+  2,Bob,user
+```
 
-## Quick Start
+## Conformance
+
+`toon-spec: 4.4`
+
+- Passes all 564 cases of the specification's conformance fixtures at tag `v4.4.0` (decode and encode). They are vendored in [`tests/fixtures`](tests/fixtures) and run by `ctest`.
+- Covers the areas the fixtures cannot express with its own tests: ill-formed UTF-8, NaN and infinity normalization, number formatting at the range boundaries, nesting limits.
+- Implements both decoder modes: strict (default) and non-strict with exactly the five recoveries of specification §14.4.
+
+Conformance to the specification itself is defined by its normative text, not by the fixtures; anything not exercised by these tests is untested.
+
+## Quick start
+
+Copy [`toon_parser.h`](toon_parser.h) into your project, or use CMake (below). There are no dependencies beyond the C++17 standard library.
 
 ```cpp
 #include "toon_parser.h"
 
-// Parse a file
-auto result = toon::Parser::parse_file("config.toon");
-if (!result) {
-    std::cerr << "Parse error: " << result.error << "\n";
-    return;
+// Decode: the root may be an object, an array or a primitive
+toon::Value doc = toon::decode("users[2]{id,name}:\n  1,Ada\n  2,Bob");
+const toon::Table& root = *doc.as_table();
+for (const toon::Value& user : *root.get("users").as_array()) {
+    std::cout << user.as_table()->get("name").as_string() << "\n";
 }
 
-auto config = result.table;
-std::string title = config->get("title").as_string();
-int64_t port = config->get("database").as_table()->get("port").as_int();
+// Encode
+auto tags = std::make_shared<toon::Array>();
+tags->push_back(toon::Value("a"));
+tags->push_back(toon::Value("b"));
+auto out = std::make_shared<toon::Table>();
+out->insert("tags", toon::Value(tags));
+std::string text = toon::encode(toon::Value(out));   // "tags[2]: a,b"
 ```
 
-## TOON Specification (v3.0)
-
-### Basic Syntax
-
-TOON is line-oriented and indentation-based:
-
-```toon
-# Comments start with #
-title: My Application
-version: 1
-debug: true
-```
-
-### Data Types
-
-- **String**: `name: "Hello World"` or `name: Hello` (unquoted if no spaces)
-- **Integer**: `count: 42`
-- **Float**: `pi: 3.14159`
-- **Boolean**: `enabled: true` or `enabled: false`
-- **Null**: `value: null`
-
-### Nested Tables
-
-Use indentation to create nested structures:
-
-```toon
-database:
-  host: localhost
-  port: 5432
-  credentials:
-    username: admin
-    password: secret
-```
-
-### Arrays
-
-Simple arrays with optional length declaration:
-
-```toon
-features[3]:
-  fast
-  secure
-  scalable
-```
-
-### Tabular Arrays
-
-For structured data, use column headers with delimiters:
-
-```toon
-servers[2]:
-  {ip,port,role}
-  192.168.1.10, 5432, primary
-  192.168.1.11, 5432, backup
-```
-
-Supported delimiters: comma (`,`), tab (`\t`), pipe (`|`)
-
-### String Escaping
-
-TOON supports standard escape sequences in quoted strings:
-
-```toon
-path: "C:\\Users\\Name"
-message: "Line 1\nLine 2"
-```
-
-Escape sequences: `\\`, `\"`, `\n`, `\r`, `\t`
-
-### Multi-line Strings
-
-Use quotes for multi-line content:
-
-```toon
-description: "This is a long description
-that spans multiple lines
-and preserves formatting."
-```
-
-## C++ API Reference
-
-### Value Types
+`decode()` and `encode()` throw `toon::Error`; a decode error carries the 1-based input line in `line()`. If you prefer not to use exceptions:
 
 ```cpp
+auto result = toon::Parser::parse_file("config.toon");   // or parse_string(text)
+if (!result) {
+    std::cerr << result.error << "\n";   // e.g. "line 1: declared row count does not match: found 2"
+    return 1;
+}
+toon::Value root = result.value;          // result.table is set when the root is an object
+```
+
+See [`toon_example.cpp`](toon_example.cpp) and [`example.toon`](example.toon) for more.
+
+## Options
+
+```cpp
+struct DecodeOptions {
+    unsigned indent_size = 2;   // spaces per indentation level
+    bool strict = true;         // false: apply the five recoveries of spec §14.4
+    size_t max_depth = 256;     // nesting limit; deeper input is an error
+};
+
+struct EncodeOptions {
+    unsigned indent_size = 2;   // spaces per indentation level
+    char delimiter = ',';       // document delimiter: ',', '\t' or '|'
+};
+```
+
+## API
+
+```cpp
+toon::Value  toon::decode(std::string_view text, const DecodeOptions& = {});
+std::string  toon::encode(const Value& value, const EncodeOptions& = {});
+
 class Value {
-public:
-    // Type checking
-    bool is_string() const;
-    bool is_int() const;
-    bool is_float() const;
-    bool is_bool() const;
-    bool is_null() const;
-    bool is_table() const;
-    bool is_array() const;
-    
-    // Value access (throws on type mismatch)
-    std::string as_string() const;
-    int64_t as_int() const;
-    double as_float() const;
+    // null, bool, number, string, Table (object) or Array
+    bool is_null(), is_bool(), is_int(), is_float(), is_number(), is_string(),
+         is_table(), is_array(), is_primitive() const;
+
+    // Throw std::runtime_error on a type mismatch
     bool as_bool() const;
-    std::shared_ptr<Table> as_table() const;
+    int64_t as_int() const;                     // also a float holding an integer
+    double as_float() const;                    // also an int
+    const std::string& as_string() const;
+    std::shared_ptr<Table> as_table() const;    // as_object() is the same
     std::shared_ptr<Array> as_array() const;
-    
-    // Safe access with default values
-    template<typename T>
-    T value_or(const T& default_value) const;
+
+    template<typename T> T value_or(const T& default_value) const;
+    bool equals(const Value&) const;            // JSON-model equality; also == and !=
 };
-```
 
-### Table Operations
-
-```cpp
-class Table {
-public:
+class Table {                                   // toon::Object is the same type
     bool contains(const std::string& key) const;
-    Value& get(const std::string& key);
-    const Value& get(const std::string& key) const;
-    void insert(const std::string& key, const Value& value);
-    
-    // Iteration
-    auto begin();
-    auto end();
-    size_t size() const;
+    const Value& get(const std::string& key) const;       // null Value if absent
+    void insert(const std::string& key, const Value&);    // an existing key keeps its position
+    Value& operator[](const std::string& key);
+    bool erase(const std::string& key);
+    size_t size() const;  bool empty() const;
+    const std::vector<std::pair<std::string, Value>>& entries() const;   // also begin()/end()
 };
-```
 
-### Array Operations
-
-```cpp
 class Array {
-public:
-    size_t size() const;
-    Value& at(size_t index);
-    const Value& at(size_t index) const;
-    void push_back(const Value& value);
-    
-    // Iteration
-    auto begin();
-    auto end();
+    size_t size() const;  bool empty() const;
+    Value& at(size_t);  Value& operator[](size_t);        // also begin()/end()
+    void push_back(const Value&);
 };
 ```
 
-### Parsing
+## Documented behaviour
 
-```cpp
-class Parser {
-public:
-    // Parse from file
-    static ParseResult parse_file(const std::string& filename);
-    
-    // Parse from string
-    static ParseResult parse_string(const std::string& content);
-};
+The specification asks implementations to document these choices.
 
-struct ParseResult {
-    std::shared_ptr<Table> table;
-    std::string error;
-    
-    // Conversion to bool (true if successful)
-    operator bool() const;
-};
+**Numbers (§2, §4).** Numbers are held as `int64_t` or `double`.
+
+- A token without fraction or exponent that fits `int64_t` decodes as an integer; every other number decodes as a `double`.
+- An integer beyond the `int64_t` range decodes as the nearest `double` (precision is lost).
+- A magnitude too small for a `double` decodes as `0`; a magnitude too large is an error, in both modes.
+- The encoder writes the shortest digits that read back to the same value, without an exponent for `1e-6 ≤ |n| < 1e21` and as `1e+21` / `1e-7` style outside it. Lossless stringification of out-of-domain numbers is not offered, since the host types cannot hold such numbers.
+- Equality is by mathematical value: `1` equals `1.0`.
+
+**Host-type normalization (§3).** `NaN` and the infinities encode as `null`, `-0` as `0`. There are no serialization hooks; build a `toon::Value` tree yourself.
+
+**Strings.** Input is decoded as UTF-8 bytes and ill-formed UTF-8 is an error in both modes. `std::string` values and keys must hold valid UTF-8; the encoder throws otherwise.
+
+**Objects (§2, §15).** `Table` keeps document order and treats every key, including `__proto__`, as an ordinary entry. Lookup by key is a linear scan.
+
+**Limits.** Nesting deeper than `max_depth` is a decode error. A declared length is never used to reserve memory. The decoder holds the whole document in memory; there is no streaming interface.
+
+## Building and testing
+
+```bash
+cmake -S . -B build -DTOONPLUSPLUS_BUILD_EXAMPLES=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
 ```
 
-## Usage Examples
+Tests are built by default when this is the top-level project (`-DTOONPLUSPLUS_BUILD_TESTS=OFF` to skip).
 
-See `toon_example.cpp` for comprehensive examples covering:
+Use it from another CMake project after `cmake --install build`:
 
-1. Basic file parsing
-2. Safe value access with defaults
-3. Array processing
-4. Programmatic construction
-5. Parsing from strings
-
-## TOON vs. Other Formats
-
-| Feature | TOON | TOML | YAML | JSON |
-|---------|------|------|------|------|
-| Human-readable | ✓ | ✓ | ✓ | ✓ |
-| Minimal quoting | ✓ | - | ✓ | - |
-| Indentation-based | ✓ | - | ✓ | - |
-| Tabular arrays | ✓ | - | - | - |
-| Comments | ✓ | ✓ | ✓ | - |
-| Multi-delimiter | ✓ | - | - | - |
-| Type safety | ✓ | ✓ | - | - |
-
-## Specification Details
-
-### §1-6: Core Syntax
-- Line-oriented with key-value pairs
-- Colon separator: `key: value`
-- Comments with `#`
-- Whitespace insensitive (except in strings)
-
-### §7: String Escaping
-- Double quotes for explicit strings
-- Unquoted strings for simple values
-- Escape sequences: `\\`, `\"`, `\n`, `\r`, `\t`
-
-### §8-10: Tabular Arrays
-- Column header declaration: `{col1,col2,col3}`
-- Array length: `arrayname[N]:`
-- Data rows use same delimiter as header
-
-### §11: Multi-Delimiter Support
-- Comma: `a, b, c`
-- Tab: `a	b	c`
-- Pipe: `a | b | c`
-
-### §12: Indentation-Based Nesting
-- 2-space indentation for nested tables
-- Consistent indentation required
-- Tabs converted to spaces
-
-## Integration
-
-### As a Configuration Library
-
-```cpp
-// Read application config
-auto config = toon::Parser::parse_file("config.toon");
-int port = config.table->get("server").as_table()->get("port").as_int();
+```cmake
+find_package(toonplusplus 4.4 REQUIRED)
+target_link_libraries(your_target PRIVATE toonplusplus::toonplusplus)
 ```
 
-### As a Data Exchange Format
-
-```cpp
-// Create programmatically
-auto data = std::make_shared<toon::Table>();
-data->insert("status", toon::Value("success"));
-data->insert("count", toon::Value(42));
-```
-
-## Requirements
-
-- C++17 or later
-- Standard library headers: `<string>`, `<memory>`, `<variant>`, `<vector>`, `<map>`, `<fstream>`, `<sstream>`, `<stdexcept>`, `<cctype>`
+The library version is `<spec major>.<spec minor>.<library patch>`.
 
 ## License
 
-This is a standalone implementation of the TOON specification.
-See https://github.com/toon-format/toon for the official TOON project.
-
-## Notes
-
-- Parser handles both Windows (`\r\n`) and Unix (`\n`) line endings
-- Case-sensitive keys and values
-- Whitespace around values is trimmed
-- Empty lines and comment-only lines are ignored
-- Indentation must be consistent (2 spaces per level)
-
-## Error Handling
-
-The parser provides detailed error messages:
-
-```cpp
-auto result = toon::Parser::parse_file("config.toon");
-if (!result) {
-    std::cerr << "Parse failed: " << result.error << "\n";
-    // Error contains line number and description
-}
-```
-
-Errors include:
-- Syntax errors (missing colons, invalid indentation)
-- Type mismatches (accessing int as string)
-- Array bounds violations
-- File I/O errors
+MIT - see [LICENSE](LICENSE). The conformance fixtures in `tests/fixtures` are from the TOON specification repository and carry their own MIT license file.

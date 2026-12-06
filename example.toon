@@ -1,10 +1,10 @@
-# Example TOON configuration file
-# TOON v3.0 - Token-Oriented Object Notation
+# Example TOON document (TOON specification 4.4)
+# Comment lines like these are accepted by decoders and never written by encoders.
 
 title: TOON Example Configuration
 version: 1
 
-# Database configuration
+# Nested objects use indentation
 database:
   server: localhost
   port: 5432
@@ -12,44 +12,46 @@ database:
   username: admin
   password: secret123
 
-# Application settings
 app:
   name: MyApplication
   debug: false
   max_connections: 100
   timeout: 30.5
 
-# List of servers (tabular array format)
-servers[2]:
-  {ip,role}
-  192.168.1.10, primary
-  192.168.1.11, backup
+# Tabular array: the field list is declared once, then one row per element
+servers[2]{ip,role}:
+  192.168.1.10,primary
+  192.168.1.11,backup
 
-# Simple array
-features[4]:
-  fast
-  secure
-  scalable
-  reliable
+# Primitive arrays are written inline
+features[4]: fast,secure,scalable,reliable
 
-# Nested configuration
+# A nested field group flattens a uniform nested object into the row
+orders[2]{id,customer{name,country},total}:
+  1,Ada,DK,99
+  2,Bob,UK,149.5
+
+# Keyed tabular form: an object whose values share one shape
+limits[2:]{requests,burst}:
+  free: 100,10
+  pro: 10000,500
+
 monitoring:
   enabled: true
   interval: 60
-  endpoints[3]:
-    /health
-    /metrics
-    /status
-  
+  endpoints[3]: /health,/metrics,/status
   alerts:
     email: admin@example.com
-    sms: +1234567890
+    sms: "+1234567890"
     threshold: 90
 
-# Multi-line values
-description: "This is a multi-line description
-that spans multiple lines and demonstrates
-TOON's string handling capabilities."
+# List form: elements that do not share one shape
+events[3]:
+  - startup
+  - type: deploy
+    tags[2]: web,api
+  - [2]: 1,2
 
-# Comments are ignored
-# Another comment line
+# Strings are quoted only when they need to be
+description: "Line one\nLine two, with a comma: and a colon"
+empty: []

@@ -1,5 +1,5 @@
-// Example usage of the TOON parser library
-// Demonstrates parsing, value access, and construction
+// Example usage of toonplusplus
+// Demonstrates decoding, value access, construction and encoding
 
 #include "toon_parser.h"
 #include <iostream>
@@ -151,11 +151,8 @@ version: 1
 database:
   host: localhost
   port: 3306
-  
-features[3]:
-  fast
-  secure
-  scalable
+
+features[3]: fast,secure,scalable
 )";
     
     auto result = toon::Parser::parse_string(toon_content);
@@ -180,6 +177,38 @@ features[3]:
     }
 }
 
+// Example 6: Encoding, and the throwing decode() API
+void example_encode() {
+    std::cout << "\n=== Example 6: Encoding ===\n";
+
+    auto users = std::make_shared<toon::Array>();
+    for (auto [id, name] : {std::pair<int, const char*>{1, "Ada"}, {2, "Smith, John"}}) {
+        auto user = std::make_shared<toon::Table>();
+        user->insert("id", toon::Value(id));
+        user->insert("name", toon::Value(name));
+        users->push_back(toon::Value(user));
+    }
+    auto root = std::make_shared<toon::Table>();
+    root->insert("users", toon::Value(users));
+    root->insert("tags", toon::Value(std::make_shared<toon::Array>()));
+
+    try {
+        std::string text = toon::encode(toon::Value(root));
+        std::cout << text << "\n";
+
+        toon::EncodeOptions tabs;
+        tabs.delimiter = '|';
+        std::cout << "--- with '|' as the delimiter ---\n" << toon::encode(toon::Value(root), tabs) << "\n";
+
+        // decode() throws toon::Error; a root may also be an array or a primitive
+        toon::Value back = toon::decode(text);
+        std::cout << "Round trip equal: " << std::boolalpha << (back == toon::Value(root)) << "\n";
+        toon::decode("items[3]: 1,2");
+    } catch (const toon::Error& e) {
+        std::cout << "Decode error (expected): " << e.what() << "\n";
+    }
+}
+
 int main() {
     std::cout << "TOON Parser Examples\n";
     std::cout << "====================\n";
@@ -189,6 +218,7 @@ int main() {
     example_arrays();
     example_construction();
     example_parse_string();
+    example_encode();
     
     return 0;
 }
